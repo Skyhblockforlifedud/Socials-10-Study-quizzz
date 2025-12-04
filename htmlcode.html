@@ -1,0 +1,1069 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SS10 Endless Study Quiz</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <!-- Firebase Imports for Storage -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, query, where, onSnapshot, updateDoc, getDocs, addDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global Firebase variables will be attached to window for access in the script below
+        window.firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        window.initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        window.appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+        if (window.firebaseConfig) {
+            window.app = initializeApp(window.firebaseConfig);
+            window.db = getFirestore(window.app);
+            window.auth = getAuth(window.app);
+           
+            // Authentication logic
+            onAuthStateChanged(window.auth, async (user) => {
+                if (!user) {
+                    try {
+                        if (window.initialAuthToken) {
+                            await signInWithCustomToken(window.auth, window.initialAuthToken);
+                        } else {
+                            await signInAnonymously(window.auth);
+                        }
+                    } catch (error) {
+                        console.error("Firebase Auth Error:", error);
+                    }
+                }
+                window.dispatchEvent(new CustomEvent('authReady'));
+            });
+        }
+    </script>
+   
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+        #quiz-container {
+            width: 95%;
+            max-width: 750px;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+            transition: all 0.3s ease-in-out;
+        }
+        .question-card {
+            border-top: 8px solid;
+        }
+        .option-button {
+            transition: all 0.2s;
+            cursor: pointer;
+            box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
+        }
+        .option-button:hover:not(:disabled) {
+            background-color: #d1e2f7;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        .correct {
+            background-color: #4ade80 !important; /* Green 400 */
+            color: white;
+            border-color: #16a34a !important;
+        }
+        .incorrect {
+            background-color: #f87171 !important; /* Red 400 */
+            color: white;
+            border-color: #b91c1c !important;
+        }
+        .disabled {
+            cursor: not-allowed;
+            opacity: 0.7;
+        }
+        .review-item {
+            border-left: 5px solid;
+            padding: 1rem;
+            margin-bottom: 1rem;
+            border-radius: 0.5rem;
+            background-color: #ffffff;
+        }
+        .correct-border { border-left-color: #16a34a; }
+        .incorrect-border { border-left-color: #b91c1c; }
+        /* Loading Spinner */
+        .spinner {
+            border: 4px solid rgba(0, 0, 0, 0.1);
+            border-left-color: #3b82f6;
+            border-radius: 50%;
+            width: 1.5rem;
+            height: 1.5rem;
+            animation: spin 1s linear infinite;
+        }
+        .tts-loading-icon {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            margin-left: 5px;
+            background-color: #3b82f6;
+            border-radius: 50%;
+            animation: bounce 1.4s infinite ease-in-out both;
+        }
+        .tts-loading-icon:nth-child(2) { animation-delay: -0.32s; }
+        .tts-loading-icon:nth-child(3) { animation-delay: -0.16s; }
+        @keyframes bounce {
+            0%, 80%, 100% { transform: scale(0); }
+            40% { transform: scale(1.0); }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="quiz-container" class="bg-white rounded-xl p-6 sm:p-8 md:p-10">
+        <h1 class="text-3xl font-bold text-gray-800 mb-6 text-center">SS10 Endless Study Challenge 🚀</h1>
+
+        <!-- Top Controls -->
+        <div class="flex justify-between items-center mb-6">
+            <button id="toggle-review-button" onclick="toggleView()" class="px-4 py-2 bg-yellow-500 hover:bg-yellow-600 text-white font-semibold rounded-lg shadow-md transition-colors text-sm">
+                View Review History
+            </button>
+            <p class="text-lg font-medium text-gray-600">Score: <span id="score">0</span></p>
+        </div>
+
+        <!-- Quiz Area (Default View) -->
+        <div id="quiz-area">
+            <div id="quiz-header" class="flex justify-between items-center mb-6 text-lg font-medium text-gray-600">
+                <p>Question: <span id="current-question">1</span> / <span id="total-questions">41</span></p>
+            </div>
+           
+            <!-- Question Card -->
+            <div id="question-card" class="question-card border-blue-500 bg-gray-50 rounded-lg p-6 mb-8">
+                <div class="text-5xl mb-4 text-center" id="subject-icon"></div>
+               
+                <div class="flex items-start justify-between">
+                    <p id="question-text" class="text-xl font-semibold text-gray-800 flex-grow"></p>
+                    <div class="flex space-x-2 ml-4 flex-shrink-0">
+                        <!-- Gemini API Buttons -->
+                        <button id="tts-button" onclick="speakQuestion()" class="p-2 bg-blue-100 text-blue-600 hover:bg-blue-200 rounded-full transition-colors disabled:opacity-50" title="Read Question Aloud (Text-to-Speech)" disabled>
+                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-volume-2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                        </button>
+                        <button id="tutor-button" onclick="getAITutorHelp()" class="p-2 bg-purple-100 text-purple-600 hover:bg-purple-200 rounded-full transition-colors disabled:opacity-50" title="Ask AI Tutor for a Hint">
+                            <span class="text-lg">✨</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- AI Tutor response area -->
+                <div id="ai-response-area" class="mt-4 hidden p-4 bg-white rounded-lg border border-purple-300">
+                    <p class="font-bold text-purple-700 flex items-center mb-2">
+                        <span class="mr-2">💡 AI Study Buddy:</span>
+                        <span id="ai-loading" class="hidden flex items-center text-sm font-normal text-purple-600">
+                            Thinking...
+                            <span class="tts-loading-icon bg-purple-600"></span>
+                            <span class="tts-loading-icon bg-purple-600"></span>
+                            <span class="tts-loading-icon bg-purple-600"></span>
+                        </span>
+                    </p>
+                    <div id="ai-response-text" class="text-sm text-gray-700"></div>
+                    <div id="ai-sources" class="mt-3 text-xs text-gray-500"></div>
+                </div>
+            </div>
+
+            <!-- Options Container -->
+            <div id="options-container" class="grid grid-cols-1 gap-4">
+                <!-- Buttons will be injected here -->
+            </div>
+
+            <!-- Feedback and Next Button -->
+            <div id="feedback-area" class="mt-6">
+                <p id="feedback-message" class="text-center text-lg font-bold min-h-[1.5rem]"></p>
+                <!-- Container for immediate memorization tip -->
+                <div id="immediate-tip-container" class="hidden mt-4 p-4 bg-yellow-50 border border-yellow-200 rounded-lg text-center">
+                    <h4 class="font-bold text-yellow-800 text-sm mb-1 uppercase tracking-wide">🧠 Quick Memorization Hack</h4>
+                    <p id="immediate-tip-text" class="text-gray-800 text-base"></p>
+                </div>
+
+                <button id="next-button" onclick="nextQuestion()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-lg mt-4 shadow-lg disabled:opacity-50" disabled>
+                    Next Question &raquo;
+                </button>
+            </div>
+        </div>
+
+        <!-- Review Area (Hidden by Default) -->
+        <div id="review-area" class="hidden">
+            <h2 class="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">Your Study History (<span id="review-count">0</span> Questions)</h2>
+            <div id="review-list" class="space-y-4 max-h-[70vh] overflow-y-auto pr-2">
+                <!-- Review items will be injected here -->
+            </div>
+        </div>
+       
+    </div>
+
+    <script>
+        // --- GEMINI API CONSTANTS AND UTILS ---
+        const API_URL_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
+        const TEXT_MODEL = 'gemini-2.5-flash-preview-09-2025';
+        const TTS_MODEL = 'gemini-2.5-flash-preview-tts';
+        const API_KEY = ""; // Canvas will inject the key
+
+        async function fetchWithRetry(url, options, maxRetries = 5) {
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    const response = await fetch(url, options);
+                    if (!response.ok) {
+                        if (response.status === 429 && i < maxRetries - 1) {
+                            const delay = Math.pow(2, i) * 1000 + Math.random() * 1000;
+                            await new Promise(resolve => setTimeout(resolve, delay));
+                            continue;
+                        }
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+                    return response;
+                } catch (error) {
+                    if (i === maxRetries - 1) {
+                        console.error("API call failed after all retries:", error);
+                        throw error;
+                    }
+                }
+            }
+        }
+
+        function base64ToArrayBuffer(base64) {
+            const binaryString = atob(base64);
+            const len = binaryString.length;
+            const bytes = new Uint8Array(len);
+            for (let i = 0; i < len; i++) {
+                bytes[i] = binaryString.charCodeAt(i);
+            }
+            return bytes.buffer;
+        }
+
+        function pcmToWav(pcm16, sampleRate) {
+            const numChannels = 1;
+            const bytesPerSample = 2;
+            const byteRate = sampleRate * numChannels * bytesPerSample;
+            const blockAlign = numChannels * bytesPerSample;
+            const buffer = new ArrayBuffer(44 + pcm16.length * bytesPerSample);
+            const view = new DataView(buffer);
+            let offset = 0;
+            writeString('RIFF', offset); offset += 4;
+            view.setUint32(offset, 36 + pcm16.length * bytesPerSample, true); offset += 4;
+            writeString('WAVE', offset); offset += 4;
+            writeString('fmt ', offset); offset += 4;
+            view.setUint32(offset, 16, true); offset += 4;
+            view.setUint16(offset, 1, true); offset += 2;
+            view.setUint16(offset, numChannels, true); offset += 2;
+            view.setUint32(offset, sampleRate, true); offset += 4;
+            view.setUint32(offset, byteRate, true); offset += 4;
+            view.setUint16(offset, blockAlign, true); offset += 2;
+            view.setUint16(offset, 16, true); offset += 2;
+            writeString('data', offset); offset += 4;
+            view.setUint32(offset, pcm16.length * bytesPerSample, true); offset += 4;
+            for (let i = 0; i < pcm16.length; i++) {
+                view.setInt16(offset, pcm16[i], true); offset += bytesPerSample;
+            }
+            function writeString(s, offset) {
+                for (let i = 0; i < s.length; i++) {
+                    view.setUint8(offset + i, s.charCodeAt(i));
+                }
+            }
+            return new Blob([buffer], { type: 'audio/wav' });
+        }
+
+
+        // --- FIREBASE UTILS ---
+        let db;
+        let auth;
+        let userId = 'anon';
+        const COLLECTION_NAME = 'ss10_quiz_history';
+
+        function getReviewPath() {
+            if (db && auth.currentUser) {
+                userId = auth.currentUser.uid;
+                return `artifacts/${window.appId}/users/${userId}/${COLLECTION_NAME}`;
+            }
+            return null;
+        }
+
+        async function saveReviewItem(item) {
+            const path = getReviewPath();
+            if (path) {
+                try {
+                    const docRef = collection(db, path);
+                    await addDoc(docRef, { ...item, timestamp: new Date() });
+                } catch (e) {
+                    console.error("Error saving document: ", e);
+                }
+            }
+        }
+
+        function setupFirestoreListener() {
+            if (!db || !auth.currentUser) return;
+            const path = getReviewPath();
+            if (path) {
+                const q = collection(db, path);
+                onSnapshot(q, (snapshot) => {
+                    reviewHistory = [];
+                    snapshot.forEach((doc) => {
+                        reviewHistory.push(doc.data());
+                    });
+                    reviewHistory.sort((a, b) => b.timestamp.seconds - a.timestamp.seconds);
+                    renderReviewArea();
+                }, (error) => {
+                    console.error("Error setting up snapshot listener: ", error);
+                });
+            }
+        }
+
+        window.addEventListener('authReady', () => {
+            db = window.db;
+            auth = window.auth;
+            userId = auth.currentUser?.uid || crypto.randomUUID();
+            setupFirestoreListener();
+        });
+
+
+        // --- QUIZ DATA & LOGIC ---
+        function shuffleArray(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+        }
+
+        const SUBJECT_ICONS = {
+            'Government': { symbol: '🏛️', color: 'border-green-500' },
+            'WW1': { symbol: '💣', color: 'border-red-500' }
+        };
+
+        const masterQuizData = [
+            // Same data as before...
+            {
+                question: "Which of the three Federal Government branches is primarily responsible for introducing, debating, and passing laws?",
+                options: ["A) Executive", "B) Judicial", "C) Legislative", "D) Cabinet"],
+                answer: "C) Legislative",
+                subject: 'Government',
+                explanation: "The **Legislative** branch, composed of the House of Commons and the Senate, is the only body with the power to create, amend, and pass federal laws. The Executive (PM and Cabinet) proposes many laws, but they must be approved by the Legislative branch."
+            },
+            {
+                question: "The Prime Minister and Cabinet form the leadership of which Federal Government branch, responsible for executing policies?",
+                options: ["A) Legislative", "B) Executive", "C) Judicial", "D) Municipal"],
+                answer: "B) Executive",
+                subject: 'Government',
+                explanation: "The **Executive** branch (PM, Cabinet, and Civil Service) is responsible for the day-to-day administration and enforcement of federal laws. The PM and Cabinet hold the most political power within this structure."
+            },
+            {
+                question: "Which branch of the Federal Government is responsible for interpreting and applying Canadian laws through the court system?",
+                options: ["A) Executive", "B) Legislative", "C) Judicial", "D) Federal"],
+                answer: "C) Judicial",
+                subject: 'Government',
+                explanation: "The **Judicial** branch, led by the Supreme Court of Canada, is completely independent and ensures that all laws are applied fairly and are consistent with the Canadian Constitution and Charter of Rights and Freedoms."
+            },
+            {
+                question: "Under the Charter of Rights and Freedoms, which category of rights protects individuals from arbitrary detainment and guarantees fair trials?",
+                options: ["A) Fundamental Freedoms", "B) Democratic Rights", "C) Legal Rights", "D) Mobility Rights"],
+                answer: "C) Legal Rights",
+                subject: 'Government',
+                explanation: "This is covered by **Legal Rights** (Sections 7-14), which guarantee rights like *Habeas Corpus* (the right to challenge unlawful detention), the right to a lawyer, and the right to be presumed innocent until proven guilty."
+            },
+            {
+                question: "Which level of government in Canada is primarily responsible for establishing zoning bylaws, transit, and local police/fire services?",
+                options: ["A) Federal", "B) Provincial", "C) Judicial", "D) Municipal"],
+                answer: "D) Municipal",
+                subject: 'Government',
+                explanation: "The **Municipal** (Local) government is responsible for providing essential services within a specific locality, such as garbage collection, transit, property tax collection, and maintaining local roads."
+            },
+            {
+                question: "What is the primary responsibility of the Provincial level of government in Canada?",
+                options: ["A) National Defence and Foreign Policy", "B) Postal Service and Banking", "C) Education, Healthcare, and Highways", "D) Immigration and Trade"],
+                answer: "C) Education, Healthcare, and Highways",
+                subject: 'Government',
+                explanation: "The **Provincial** government holds jurisdiction over major areas of social services and infrastructure, notably healthcare delivery, public education, and provincial highways."
+            },
+            {
+                question: "The three major titles (levels) in the Canadian Government are Federal, Provincial, and what?",
+                options: ["A) Territorial", "B) Senatorial", "C) Municipal", "D) Parliamentary"],
+                answer: "C) Municipal",
+                subject: 'Government',
+                explanation: "The three levels are **Federal** (National issues like defence), **Provincial** (Regional issues like healthcare), and **Municipal** (Local issues like garbage and zoning)."
+            },
+            {
+                question: "Which primary cause of WWI is defined as a policy of aggressively building up armed forces and weapons, often leading to an arms race?",
+                options: ["A) Imperialism", "B) Nationalism", "C) Militarism", "D) Isolationism"],
+                answer: "C) Militarism",
+                subject: 'WW1',
+                explanation: "**Militarism** is the belief that a country should maintain a strong military capability and be prepared to use it aggressively to defend or promote national interests. This created a tension-filled arms race in Europe before 1914."
+            },
+            {
+                question: "Which term refers to a belief that one's own country is superior, often leading to intense competition and conflict with other nations?",
+                options: ["A) Imperialism", "B) Patriotism", "C) Communism", "D) Nationalism"],
+                answer: "D) Nationalism",
+                subject: 'WW1',
+                explanation: "**Nationalism** is extreme pride in one's nation. In the context of WWI, it led to the desire of some ethnic groups (like the Serbs) to create their own nation-states, which caused conflict within empires."
+            },
+            {
+                question: "Which cause involves the expansion of a nation's power and influence through colonization or military force, leading to rivalries over resources and territory?",
+                options: ["A) Militarism", "B) Imperialism", "C) Nationalism", "D) Alliance System"],
+                answer: "B) Imperialism",
+                subject: 'WW1',
+                explanation: "**Imperialism** saw major European powers competing for control of overseas territories (colonies) in Africa and Asia. This struggle for resources and global power heightened tensions significantly."
+            },
+            {
+                question: "What were the two main opposing alliances at the start of World War I?",
+                options: ["A) Central Powers and Allies", "B) Triple Entente and Triple Alliance", "C) NATO and Warsaw Pact", "D) Axis and Allies"],
+                answer: "B) Triple Entente and Triple Alliance",
+                subject: 'WW1',
+                explanation: "The two pre-war alliances were the **Triple Entente** (Britain, France, Russia) and the **Triple Alliance** (Germany, Austria-Hungary, Italy). The conflict itself was fought between the **Allied Powers** and the **Central Powers**."
+            },
+            {
+                question: "The assassination of Archduke Franz Ferdinand directly led to war after Austria-Hungary declared war on which country?",
+                options: ["A) Germany", "B) Russia", "C) Serbia", "D) Ottoman Empire"],
+                answer: "C) Serbia",
+                subject: 'WW1',
+                explanation: "Franz Ferdinand, the heir to the Austro-Hungarian throne, was killed in Sarajevo (Bosnia). Austria-Hungary blamed **Serbia** for supporting the assassins and issued an ultimatum, which ultimately led to the declaration of war."
+            },
+            {
+                question: "Gavrilo Princip, the assassin, was a member of which Serbian nationalist secret society, known for its goal of creating a Greater Serbia?",
+                options: ["A) The Red Army", "B) The Black Hand", "C) The Young Turks", "D) The White Guard"],
+                answer: "B) The Black Hand",
+                subject: 'WW1',
+                explanation: "Gavrilo Princip was linked to the **Black Hand**, a militant Serbian nationalist group. His act of assassination, while local, set off the chain reaction of alliances that started the global war."
+            },
+            {
+                question: "Was Serbia blamed for the start of WWI? Why/Why not?",
+                options: ["A) Yes, because Princip was Serbian, which directly triggered the declarations of war.", "B) No, only Austria-Hungary and Germany were officially blamed by the Treaty.", "C) Yes, because they failed to comply with Austria-Hungary's full ultimatum.", "D) No, because Russia immediately defended them."],
+                answer: "C) Yes, because they failed to comply with Austria-Hungary's full ultimatum.",
+                subject: 'WW1',
+                explanation: "Austria-Hungary issued an ultimatum to Serbia that included a demand for Austrian police to investigate the murder on Serbian soil. When Serbia refused this specific point, Austria-Hungary declared war, escalating the crisis."
+            },
+            {
+                question: "The Battle of Ypres (1915) is notable for which specific aspect of warfare introduced by the Germans and the Canadian response to it?",
+                options: ["A) First use of tanks; Canadians retreated.", "B) First use of mustard gas; Canadians held the line by using urine-soaked cloths.", "C) First large-scale air battle; Canadians gained air superiority.", "D) Introduction of the creeping barrage; Canadians advanced successfully."],
+                answer: "B) First use of mustard gas; Canadians held the line by using urine-soaked cloths.",
+                subject: 'WW1',
+                explanation: "At the Second Battle of Ypres, German forces introduced chlorine gas. Canadian soldiers improvised by breathing through **urine-soaked cloths** to filter the gas, successfully holding the line despite heavy casualties, which established their reputation."
+            },
+            {
+                question: "The Battle of Vimy Ridge (1917) is known for which key tactical innovation by the Canadian forces?",
+                options: ["A) Submarine warfare", "B) Underground tunneling and detailed artillery mapping/coordination", "C) Use of flame-throwers", "D) Mass cavalry charges"],
+                answer: "B) Underground tunneling and detailed artillery mapping/coordination",
+                subject: 'WW1',
+                explanation: "Vimy Ridge was a strategic success due to unprecedented planning: scale models, detailed maps, and coordination of infantry movements with a precise, moving artillery attack called the **creeping barrage**."
+            },
+            {
+                question: "The Battle of the Somme (1916) is a grim reminder of WWI known for what main characteristic?",
+                options: ["A) The decisive breakthrough that won the war.", "B) The massive use of atomic weapons.", "C) The extremely high number of casualties (over 1 million) for minimal gains.", "D) The only time air power was exclusively used."],
+                answer: "C) The extremely high number of casualties (over 1 million) for minimal gains.",
+                subject: 'WW1',
+                explanation: "The Somme resulted in over one million casualties for all sides combined, including approximately 24,000 Canadian casualties, achieving very little territorial change. It epitomizes the costly, stagnant nature of the War of Attrition."
+            },
+            {
+                question: "What were the primary conditions that made the Battle of Passchendaele (1917) particularly horrific and futile?",
+                options: ["A) Intense heat and desert terrain.", "B) Deep, thick mud that drowned men and equipment.", "C) Mountain warfare and avalanches.", "D) Massive naval bombardment."],
+                answer: "B) Deep, thick mud that drowned men and equipment.",
+                subject: 'WW1',
+                explanation: "Heavy rain combined with destroyed drainage systems turned the battlefield into a quagmire of **deep mud**. Soldiers, equipment, and animals frequently drowned in the viscous mire, making advancement almost impossible and resulting in horrific conditions."
+            },
+            {
+                question: "What term describes the continuous line of dug-in positions characteristic of the Western Front, considered a 'signature' of WWI?",
+                options: ["A) Blitzkrieg", "B) Trench Warfare", "C) Schlieffen Strategy", "D) War of Attrition"],
+                answer: "B) Trench Warfare",
+                subject: 'WW1',
+                explanation: "The **Trench Warfare** is the most iconic 'signature' of WWI, characterized by long, defensive lines, machine guns, artillery, and 'No Man's Land.'"
+            },
+            {
+                question: "The Schlieffen Plan's core objective was to avoid a two-front war by swiftly defeating which country first, requiring an invasion through neutral Belgium?",
+                options: ["A) Great Britain", "B) Russia", "C) France", "D) Serbia"],
+                answer: "C) France",
+                subject: 'WW1',
+                explanation: "The plan aimed to knock **France** out of the war quickly (in 6 weeks) by flanking them through Belgium before Russia could fully mobilize on the Eastern Front. Its failure led to the stagnation of trench warfare."
+            },
+            {
+                question: "What does the concept of a 'signature about a war' mean?",
+                options: ["A) The official treaty signed at the end.", "B) A defining and enduring characteristic or lasting image of that conflict.", "C) The flag used by the winning side.", "D) The specific leader who started the war."],
+                answer: "B) A defining and enduring characteristic or lasting image of that conflict.",
+                subject: 'WW1',
+                explanation: "A 'signature' is an element that is synonymous with the war—a key feature that defines how the fighting was done. For WWI, the two signatures are Trench Warfare and the War of Attrition."
+            },
+            {
+                question: "Besides Trench Warfare, what is the other major 'signature' of World War I, reflecting the goal to gradually wear down the enemy?",
+                options: ["A) Naval Dominance", "B) War of Attrition (Total War)", "C) Mobile Cavalry", "D) Nuclear Threat"],
+                answer: "B) War of Attrition (Total War)",
+                subject: 'WW1',
+                explanation: "The **War of Attrition** meant using constant, grinding attacks to bleed the enemy until they ran out of manpower and resources. This explains the immense casualty figures from battles like the Somme."
+            },
+            {
+                question: "Which newly-developed weapon made 'No Man's Land' extremely deadly, forcing soldiers to dig into trenches for protection?",
+                options: ["A) Tank", "B) Zeppelin", "C) Machine Gun", "D) Fighter Plane"],
+                answer: "C) Machine Gun",
+                subject: 'WW1',
+                explanation: "The **Machine Gun** could fire hundreds of rounds per minute, making a direct infantry charge across open ground (No Man's Land) suicidal, thus necessitating deep trenches for defense."
+            },
+            {
+                question: "Why did Canada go to war in 1914?",
+                options: ["A) Canada was an independent nation and chose to declare war.", "B) Canada was an autonomous Dominion of Britain and was automatically at war when Britain declared war.", "C) Canada was invaded by Germany first.", "D) The Canadian Prime Minister was the one assassinated."],
+                answer: "B) Canada was an autonomous Dominion of Britain and was automatically at war when Britain declared war.",
+                subject: 'WW1',
+                explanation: "In 1914, Canada was still legally subservient to Britain in foreign policy. When Britain declared war on Germany, it automatically included all Dominions, including Canada."
+            },
+            {
+                question: "What was the main tactical advantage of the Tank when it was first introduced, despite its mechanical unreliability early on?",
+                options: ["A) Speed in flanking maneuvers.", "B) Ability to cross No Man's Land and crush barbed wire.", "C) Long-range artillery capability.", "D) Stealth operations."],
+                answer: "B) Ability to cross No Man's Land and crush barbed wire.",
+                subject: 'WW1',
+                explanation: "Tanks were designed to be armored vehicles capable of traversing the difficult, shell-pocked terrain and breaking through the crucial barbed wire obstacles that protected the enemy trenches, creating paths for infantry."
+            },
+            {
+                question: "What was the primary strategic role of the U-boat (submarine) in WWI, primarily affecting Allied supply lines?",
+                options: ["A) Transporting troops across the English Channel.", "B) Defending the Russian coast.", "C) Engaging in unrestricted commerce raiding against merchant ships.", "D) Landing infantry on enemy beaches."],
+                answer: "C) Engaging in unrestricted commerce raiding against merchant ships.",
+                subject: 'WW1',
+                explanation: "German U-boats conducted **unrestricted submarine warfare**, sinking merchant ships carrying food, raw materials, and arms to Britain, aiming to starve the island nation into submission."
+            },
+            {
+                question: "The 'creeping barrage' was a new tactic developed to coordinate which weapon with infantry advances?",
+                options: ["A) Flamethrower", "B) Heavy Artillery", "C) Fighter Plane", "D) Zeppelin"],
+                answer: "B) Heavy Artillery",
+                subject: 'WW1',
+                explanation: "The creeping barrage used **Heavy Artillery** to lay down a continuous wall of exploding shells that moved slowly forward, forcing the enemy to stay hidden in their trenches just before the attacking infantry arrived."
+            },
+            {
+                question: "In the early stages of WWI, the primary role of aircraft (planes) was which of the following?",
+                options: ["A) Mass bombing of enemy cities.", "B) Dogfighting for air superiority.", "C) Reconnaissance (scouting/spying) and artillery spotting.", "D) Dropping supplies to troops."],
+                answer: "C) Reconnaissance (scouting/spying) and artillery spotting.",
+                subject: 'WW1',
+                explanation: "Initially, planes were mainly used for **reconnaissance**—flying over enemy lines to observe troop movements and report the locations for artillery targets. Later, they were equipped with machine guns for air-to-air combat."
+            },
+            {
+                question: "What major political event in 1917 caused a deep division between English and French Canadians?",
+                options: ["A) The Battle of Vimy Ridge.", "B) The introduction of conscription (mandatory military service).", "C) The establishment of the League of Nations.", "D) The funding of Victory Bonds."],
+                answer: "B) The introduction of conscription (mandatory military service).",
+                subject: 'WW1',
+                explanation: "The **Conscription Crisis of 1917** bitterly divided the country: most English Canadians supported compulsory service to help Britain, while many French Canadians (especially in Quebec) strongly opposed it."
+            },
+            {
+                question: "As a result of their contribution to the war effort on the home front, Canadian women gained what important right in 1918?",
+                options: ["A) The right to own property.", "B) The right to vote in federal elections.", "C) The right to serve in combat roles.", "D) Equal pay legislation."],
+                answer: "B) The right to vote in federal elections.",
+                subject: 'WW1',
+                explanation: "Due to their vital roles in factories and support services during the war, women began to be granted the right to vote in federal elections in 1918, recognizing their citizenship contribution."
+            },
+            {
+                question: "The Russian Revolution occurred in which month and year, leading to Russia's withdrawal and a major shift on the Eastern Front?",
+                options: ["A) July 1914", "B) August 1918", "C) October 1917", "D) November 1918"],
+                answer: "C) October 1917",
+                subject: 'WW1',
+                explanation: "The Bolshevik (Communist) seizure of power in **October 1917** led to Russia signing a peace treaty (Brest-Litovsk) with Germany and exiting the war, allowing Germany to move millions of troops to the Western Front."
+            },
+            {
+                question: "What was the famous three-word motto used by Vladimir Lenin to garner support for the Bolshevik Revolution?",
+                options: ["A) Liberty, Equality, Fraternity", "B) Peace, Land, Bread", "C) Unity, Strength, Power", "D) Workers of the World Unite"],
+                answer: "B) Peace, Land, Bread",
+                subject: 'WW1',
+                explanation: "Lenin's promise of **Peace, Land, and Bread** directly addressed the greatest needs of the Russian people: immediate withdrawal from WWI, redistribution of land to peasants, and an end to food shortages."
+            },
+            {
+                question: "How did the war formally draw to a close with the German forces?",
+                options: ["A) Germany was fully occupied by the Allied forces.", "B) Kaiser Wilhelm surrendered unconditionally at Versailles.", "C) Germany formally surrendered by signing the Armistice on November 11, 1918.", "D) The League of Nations demanded a ceasefire."],
+                answer: "C) Germany formally surrendered by signing the Armistice on November 11, 1918.",
+                subject: 'WW1',
+                explanation: "The war ended with the signing of the **Armistice** (a ceasefire/truce agreement), which took effect on the 11th hour of the 11th day of the 11th month in 1918. Germany was not occupied at the time."
+            },
+            {
+                question: "The Treaty of Versailles' 'War Guilt Clause' (Article 231) formally blamed which country, requiring massive military and territorial concessions?",
+                options: ["A) Austria-Hungary", "B) Russia", "C) Germany", "D) Ottoman Empire"],
+                answer: "C) Germany",
+                subject: 'WW1',
+                explanation: "Article 231 placed the entire moral and financial blame for the war on **Germany** alone. This clause was the legal justification for imposing enormous reparations and military restrictions."
+            },
+            {
+                question: "Which of the following was a primary concession Germany was forced to make under the War Guilt Clause?",
+                options: ["A) Paying billions in reparations, limiting their army, and losing territory/colonies.", "B) Adopting communism and dissolving their parliament.", "C) Handing over all naval ships to the USA.", "D) Joining the League of Nations immediately."],
+                answer: "A) Paying billions in reparations, limiting their army, and losing territory/colonies.",
+                subject: 'WW1',
+                explanation: "The key terms were massive **reparations** (compensation payments), severe **military restrictions** (army limited to 100,000 men, no air force or U-boats), and significant **territorial losses** (e.g., Alsace-Lorraine)."
+            },
+            {
+                question: "How did the German people generally feel about the terms of the Treaty of Versailles?",
+                options: ["A) They welcomed the peace terms and the new government.", "B) They felt a sense of pride for avoiding occupation.", "C) They felt betrayed, humiliated, and resented the 'diktat' (dictated peace).", "D) They felt neutral, focused only on rebuilding."],
+                answer: "C) They felt betrayed, humiliated, and resented the 'diktat' (dictated peace).",
+                subject: 'WW1',
+                explanation: "The German public, unaware of their military's true defeat, felt they had been forced into a humiliating 'diktat' (dictated peace). This resentment would fuel political extremism in the following decades."
+            },
+            {
+                question: "Which leader at the Treaty of Versailles primarily sought to ensure Germany was severely punished and permanently weakened to guarantee France's future security?",
+                options: ["A) Woodrow Wilson (USA)", "B) David Lloyd George (Great Britain)", "C) Georges Clemenceau (France)", "D) Vittorio Orlando (Italy)"],
+                answer: "C) Georges Clemenceau (France)",
+                subject: 'WW1',
+                explanation: "**Georges Clemenceau** (France) had seen his country invaded twice by Germany and was determined to make Germany pay and ensure it could never attack France again."
+            },
+            {
+                question: "Which US President championed the creation of the League of Nations as part of his vision for lasting peace at Versailles?",
+                options: ["A) Theodore Roosevelt", "B) Woodrow Wilson", "C) Warren Harding", "D) Franklin Roosevelt"],
+                answer: "B) Woodrow Wilson",
+                subject: 'WW1',
+                explanation: "**Woodrow Wilson** (USA) promoted his Fourteen Points, with the **League of Nations** as the final and most important point—a global organization to resolve disputes peacefully and prevent future wars."
+            },
+            {
+                question: "Which leader at the Treaty of Versailles primarily sought a 'moderate peace' that allowed for Britain to resume trading with Germany, preventing future conflict?",
+                options: ["A) Georges Clemenceau (France)", "B) Woodrow Wilson (USA)", "C) David Lloyd George (Great Britain)", "D) Vittorio Orlando (Italy)"],
+                answer: "C) David Lloyd George (Great Britain)",
+                subject: 'WW1',
+                explanation: "**David Lloyd George** (Great Britain) wanted Germany to recover quickly enough to become a trading partner again, but he also had to satisfy British public opinion, which demanded harsh punishment."
+            },
+            {
+                question: "Vittorio Orlando (Italy) primarily focused his demands at the Paris Peace Conference on what goal?",
+                options: ["A) Securing new colonies in Africa.", "B) Gaining the Austrian territories promised to Italy in the 1915 Treaty of London.", "C) Punishing the USA for joining the war late.", "D) Ensuring the freedom of the seas."],
+                answer: "B) Gaining the Austrian territories promised to Italy in the 1915 Treaty of London.",
+                subject: 'WW1',
+                explanation: "**Vittorio Orlando** was focused on realizing the territorial promises made to Italy by the Allies in the secret Treaty of London (1915) to switch sides, though he was largely unsuccessful."
+            },
+            {
+                question: "What specific month and year mark the end of World War I fighting?",
+                options: ["A) September 1919", "B) July 1914", "C) November 1918", "D) October 1917"],
+                answer: "C) November 1918",
+                subject: 'WW1',
+                explanation: "The fighting formally ended with the signing of the Armistice on **November 11, 1918**."
+            },
+             {
+                question: "Which key Canadian General is credited with planning and leading the successful Canadian Corps assault at Vimy Ridge?",
+                options: ["A) Sam Hughes", "B) Sir Arthur Currie", "C) Julian Byng", "D) Robert Borden"],
+                answer: "B) Sir Arthur Currie",
+                subject: 'WW1',
+                explanation: "While initially under British command (Julian Byng), it was Canadian General **Sir Arthur Currie** who meticulously planned the synchronized attack and became the first Canadian commander of the Corps, leading it to victory."
+            },
+             {
+                question: "The Halifax Explosion (1917) was a disaster on the Canadian Home Front caused by the collision of two ships, one carrying what vital WWI explosive cargo?",
+                options: ["A) Coal and Iron", "B) Medical Supplies", "C) TNT and Picric Acid", "D) Oil and Gasoline"],
+                answer: "C) TNT and Picric Acid",
+                subject: 'WW1',
+                explanation: "The French cargo ship *Mont-Blanc*, carrying highly volatile war explosives (**TNT and Picric Acid**), collided with a Belgian relief ship, causing the largest man-made explosion prior to the nuclear age and devastating Halifax."
+            },
+             {
+                question: "During WWI, how did the Canadian government raise large amounts of money from its citizens to fund the war effort?",
+                options: ["A) Direct taxation of wages.", "B) The sale of Victory Bonds.", "C) Borrowing exclusively from the USA.", "D) Gold standard sales."],
+                answer: "B) The sale of Victory Bonds.",
+                subject: 'WW1',
+                explanation: "**Victory Bonds** were loans purchased by Canadian citizens that the government promised to repay with interest after the war. This was a primary method of financing the expensive conflict."
+            },
+             {
+                question: "What was the term used to describe a German submarine, a critical naval weapon in WWI?",
+                options: ["A) Dreadnought", "B) Zeppelin", "C) U-boat", "D) Ironclad"],
+                answer: "C) U-boat",
+                subject: 'WW1',
+                explanation: "**U-boat** is the abbreviation for *Unterseeboot*, the German term for submarine. These were deployed for unrestricted warfare in the Atlantic."
+            },
+             {
+                question: "The Treaty of Versailles created a new international peacekeeping organization. What was it called?",
+                options: ["A) The United Nations", "B) The Concert of Europe", "C) The League of Nations", "D) The European Union"],
+                answer: "C) The League of Nations",
+                subject: 'WW1',
+                explanation: "The **League of Nations** was the organization established at the Paris Peace Conference, championed by President Woodrow Wilson, intended to prevent future global conflicts. The US ironically never joined."
+            },
+             {
+                question: "Why was the Battle of Vimy Ridge significant to Canadian national identity and autonomy?",
+                options: ["A) It was the first battle of the war.", "B) It was the first time all four Canadian divisions fought together and achieved a major victory.", "C) It led directly to Canada's immediate independence.", "D) It was fought entirely by French-Canadian troops."],
+                answer: "B) It was the first time all four Canadian divisions fought together and achieved a major victory.",
+                subject: 'WW1',
+                explanation: "Vimy was a pivotal moment. The success, achieved by the Canadian Corps fighting as a united national entity for the first time, provided Canada with international recognition and fostered a strong sense of national pride and autonomy."
+            }
+        ];
+
+        let currentQuestionIndex = 0;
+        let score = 0;
+        let shuffledQuizData = [];
+        let reviewHistory = [];
+
+        // DOM Elements
+        const quizArea = document.getElementById('quiz-area');
+        const reviewArea = document.getElementById('review-area');
+        const toggleReviewButton = document.getElementById('toggle-review-button');
+        const scoreElement = document.getElementById('score');
+        const currentQuestionElement = document.getElementById('current-question');
+        const totalQuestionsElement = document.getElementById('total-questions');
+        const questionText = document.getElementById('question-text');
+        const subjectIcon = document.getElementById('subject-icon');
+        const optionsContainer = document.getElementById('options-container');
+        const nextButton = document.getElementById('next-button');
+        const feedbackMessage = document.getElementById('feedback-message');
+        const questionCard = document.getElementById('question-card');
+        const reviewList = document.getElementById('review-list');
+        const reviewCountElement = document.getElementById('review-count');
+        const aiResponseArea = document.getElementById('ai-response-area');
+        const aiResponseText = document.getElementById('ai-response-text');
+        const aiLoading = document.getElementById('ai-loading');
+        const aiTutorButton = document.getElementById('tutor-button');
+        const aiSources = document.getElementById('ai-sources');
+        const ttsButton = document.getElementById('tts-button');
+       
+        // IMMEDIATE TIP ELEMENTS
+        const immediateTipContainer = document.getElementById('immediate-tip-container');
+        const immediateTipText = document.getElementById('immediate-tip-text');
+
+        function generateMemorizationTip(questionData) {
+            const q = questionData.question;
+            const a = questionData.answer;
+
+            // Canadian Government Tips
+            if (q.includes("introducing, debating, and passing laws") && a.includes("Legislative")) {
+                return "The **L**egislative branch's job is to **L**aw-make. Think: 'Legs that walk the law to the finish line.'";
+            }
+            if (q.includes("Prime Minister and Cabinet form the leadership") && a.includes("Executive")) {
+                return "The **E**xecutive branch **E**xecutes the plan. The PM is the CEO (Chief Executive) of Canada.";
+            }
+            if (q.includes("interpreting and applying Canadian laws") && a.includes("Judicial")) {
+                return "The **J**udicial branch is the **J**udge. If you see 'Judge' or 'Court', think Judicial.";
+            }
+            if (q.includes("protects individuals from arbitrary detainment") && a.includes("Legal Rights")) {
+                return "Arbitrary detention = Unfair Jail. You need a **Lawyer** (Legal Right) to get out.";
+            }
+            if (q.includes("establishing zoning bylaws, transit") && a.includes("Municipal")) {
+                return "**M**unicipal handles the **M**essy stuff: Garbage, Roads, and Zoning near **M**y house.";
+            }
+           
+            // WWI Causes Tips
+            if (q.includes("aggressively building up armed forces") && a.includes("Militarism")) {
+                return "**M**ilitarism = **M**uscle. Flexing the country's biceps to scare others.";
+            }
+            if (q.includes("one's own country is superior") && a.includes("Nationalism")) {
+                return "**N**ationalism = **N**umber One. 'My Nation is #1 and better than yours!'";
+            }
+            if (q.includes("expansion of a nation's power and influence through colonization") && a.includes("Imperialism")) {
+                return "**I**mperialism = **I**nvader. Collecting countries like properties in Monopoly.";
+            }
+
+            // WWI Battle & Event Tips
+            if (q.includes("The Battle of Ypres (1915) is notable for which specific aspect") && a.includes("mustard gas")) {
+                return "Ypres = **Yuck!** Gas makes you gag. Remember the urine-soaked cloths—gross but saved lives.";
+            }
+            if (q.includes("Battle of Vimy Ridge (1917) is known for which key tactical innovation")) {
+                return "Vimy = **Victory**. Creeping Barrage = Moving Wall of Fire. Canada grew up here.";
+            }
+            if (q.includes("Battle of Passchendaele (1917) particularly horrific")) {
+                return "Passchendaele = **P**uddle of **P**oo. The mud was so deep men drowned in it.";
+            }
+            if (q.includes("caused a deep division between English and French Canadians") && a.includes("conscription")) {
+                return "Conscription = **C**onflict or **C**ompulsory. Forcing people to fight makes them angry.";
+            }
+
+            // WWI End & Treaty Tips
+            if (q.includes("War Guilt Clause") && a.includes("Germany")) {
+                return "War Guilt Clause = **G**ermany is **G**uilty. They got the whole bill for the war.";
+            }
+            if (q.includes("motto used by Vladimir Lenin") && a.includes("Peace, Land, Bread")) {
+                return "Lenin's motto: **P.L.B.** (Please Let's Breakfast). Peace, Land, Bread—what hungry people want.";
+            }
+            if (q.includes("Treaty of Versailles created a new international peacekeeping organization") && a.includes("League of Nations")) {
+                return "League of Nations = The first 'Super Friends' team for countries. (It failed, but they tried).";
+            }
+
+
+            // Default Fallback Tip
+            return `Focus on the key noun: "${a.replace(/\).*/, '').trim()}". Visualize one powerful image for this word.`;
+        }
+
+        async function getAITutorHelp() {
+            const currentData = shuffledQuizData[currentQuestionIndex];
+            const topic = currentData.question.replace(/\?$/, '').trim();
+
+            aiResponseArea.classList.remove('hidden');
+            aiResponseText.innerHTML = '';
+            aiLoading.classList.remove('hidden');
+            aiTutorButton.disabled = true;
+            aiSources.innerHTML = '';
+
+            // UPDATED PROMPT: Simpler, easier to comprehend
+            const systemPrompt = "You are a helpful study buddy. Explain this history concept simply for a 12-year-old. Use very easy words and fun comparisons. Keep it short (1-2 sentences). Do not give the direct answer, just a hint.";
+            const userQuery = `Explain the concept related to this question: "${topic}"`;
+           
+            const apiUrl = `${API_URL_BASE}${TEXT_MODEL}:generateContent?key=${API_KEY}`;
+           
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                tools: [{ "google_search": {} }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+            };
+
+            try {
+                const response = await fetchWithRetry(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const result = await response.json();
+                const candidate = result.candidates?.[0];
+
+                if (candidate && candidate.content?.parts?.[0]?.text) {
+                    const text = candidate.content.parts[0].text;
+                    aiResponseText.innerHTML = text;
+
+                    let sources = [];
+                    const groundingMetadata = candidate.groundingMetadata;
+                    if (groundingMetadata && groundingMetadata.groundingAttributions) {
+                        sources = groundingMetadata.groundingAttributions
+                            .map(attribution => ({
+                                uri: attribution.web?.uri,
+                                title: attribution.web?.title,
+                            }))
+                            .filter(source => source.uri && source.title);
+                    }
+                   
+                    if (sources.length > 0) {
+                         aiSources.innerHTML = `
+                            <p class="font-semibold mt-2">Grounded in Google Search:</p>
+                            ${sources.slice(0, 2).map(s =>
+                                `<a href="${s.uri}" target="_blank" class="block text-blue-600 hover:underline truncate" title="${s.title}">${s.title}</a>`
+                            ).join('')}
+                        `;
+                    } else {
+                        aiSources.innerHTML = `<p class="mt-2">Grounded using internal knowledge.</p>`;
+                    }
+
+                } else {
+                    aiResponseText.textContent = "Sorry, I couldn't generate a helpful tip right now.";
+                }
+            } catch (error) {
+                console.error("Gemini API Error:", error);
+                aiResponseText.textContent = "Oops! The AI buddy is taking a nap. Try again later.";
+            } finally {
+                aiLoading.classList.add('hidden');
+                aiTutorButton.disabled = false;
+            }
+        }
+
+        async function speakQuestion() {
+            const currentData = shuffledQuizData[currentQuestionIndex];
+            const textToSpeak = currentData.question;
+           
+            ttsButton.disabled = true;
+            ttsButton.innerHTML = `<span class="tts-loading-icon"></span><span class="tts-loading-icon"></span><span class="tts-loading-icon"></span>`;
+
+            const apiUrl = `${API_URL_BASE}${TTS_MODEL}:generateContent?key=${API_KEY}`;
+            const payload = {
+                contents: [{ parts: [{ text: `Say clearly: ${textToSpeak}` }] }],
+                generationConfig: {
+                    responseModalities: ["AUDIO"],
+                    speechConfig: {
+                        voiceConfig: {
+                            prebuiltVoiceConfig: { voiceName: "Charon" }
+                        }
+                    }
+                },
+            };
+
+            try {
+                const response = await fetchWithRetry(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+               
+                const result = await response.json();
+                const part = result?.candidates?.[0]?.content?.parts?.[0];
+                const audioData = part?.inlineData?.data;
+                const mimeType = part?.inlineData?.mimeType;
+
+                if (audioData && mimeType && mimeType.startsWith("audio/L16")) {
+                    const rateMatch = mimeType.match(/rate=(\d+)/);
+                    const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+                   
+                    const pcmData = base64ToArrayBuffer(audioData);
+                    const pcm16 = new Int16Array(pcmData);
+                    const wavBlob = pcmToWav(pcm16, sampleRate);
+                   
+                    const audioUrl = URL.createObjectURL(wavBlob);
+                    const audio = new Audio(audioUrl);
+                   
+                    audio.onended = () => {
+                        ttsButton.disabled = false;
+                        ttsButton.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-volume-2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
+                    };
+
+                    audio.play().catch(e => console.error("Audio playback failed:", e));
+
+                } else {
+                    console.error("TTS response error:", part);
+                    alertMessage("Audio generation failed.", "TTS Error", 'error');
+                }
+            } catch (error) {
+                console.error("TTS API Error:", error);
+                alertMessage("Could not generate speech. Please try again.", "TTS Error", 'error');
+            } finally {
+                if (ttsButton.disabled) {
+                    ttsButton.disabled = false;
+                    ttsButton.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-volume-2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
+                }
+            }
+        }
+       
+        function alertMessage(message, title = "Notification", type = 'info') {
+            console.log(`[${title} - ${type.toUpperCase()}]: ${message}`);
+            feedbackMessage.textContent = `${title}: ${message}`;
+            setTimeout(() => {
+                feedbackMessage.textContent = '';
+            }, 5000);
+        }
+
+        function startGame() {
+            shuffledQuizData = [...masterQuizData];
+            shuffleArray(shuffledQuizData);
+            currentQuestionIndex = 0;
+            score = 0;
+            scoreElement.textContent = score;
+            totalQuestionsElement.textContent = shuffledQuizData.length;
+            reviewCountElement.textContent = reviewHistory.length;
+            loadQuestion();
+        }
+
+        function toggleView() {
+            if (quizArea.classList.contains('hidden')) {
+                quizArea.classList.remove('hidden');
+                reviewArea.classList.add('hidden');
+                toggleReviewButton.textContent = 'View Review History';
+            } else {
+                quizArea.classList.add('hidden');
+                reviewArea.classList.remove('hidden');
+                toggleReviewButton.textContent = 'Back to Quiz';
+                renderReviewArea();
+            }
+        }
+
+        function renderReviewArea() {
+            reviewList.innerHTML = '';
+            reviewCountElement.textContent = reviewHistory.length;
+
+            if (reviewHistory.length === 0) {
+                reviewList.innerHTML = '<p class="text-center text-gray-500 py-8">No questions have been answered yet. Start the quiz!</p>';
+                return;
+            }
+
+            reviewHistory.forEach((item, index) => {
+                const isCorrect = item.correct;
+                const statusIcon = isCorrect ? '✅ Correct' : '❌ Incorrect';
+                const borderClass = isCorrect ? 'correct-border' : 'incorrect-border';
+                const textColor = isCorrect ? 'text-green-700' : 'text-red-700';
+
+                const reviewItem = document.createElement('div');
+                reviewItem.className = `review-item ${borderClass} shadow-lg`;
+               
+                const displayIndex = reviewHistory.length - index;
+
+                // UPDATED: Always show memorization tip if it exists
+                reviewItem.innerHTML = `
+                    <p class="text-md font-semibold text-gray-800 mb-2">Q${displayIndex}: ${item.question}</p>
+                    <p class="mb-1 ${textColor} font-bold text-sm">${statusIcon}</p>
+                    <p class="mb-3 text-sm text-gray-700"><strong>Your Answer:</strong> ${item.selectedAnswer}</p>
+                    ${!isCorrect ? `<p class="mb-3 text-sm text-red-700"><strong>Correct Answer:</strong> ${item.correctAnswer}</p>` : ''}
+                   
+                    <div class="bg-gray-100 p-3 rounded-md mt-2">
+                        <h4 class="font-bold text-blue-700 text-sm mb-1">Reflection: Why this is correct</h4>
+                        <p class="text-sm text-gray-800">${item.explanation}</p>
+                    </div>
+
+                    ${item.memorizationTip ? `
+                        <div class="bg-yellow-100 p-3 rounded-md mt-3 border border-yellow-300">
+                            <h4 class="font-bold text-yellow-800 text-sm mb-1">🧠 Memorization Hack:</h4>
+                            <p class="text-sm text-gray-800">${item.memorizationTip}</p>
+                        </div>
+                    ` : ''}
+                `;
+                reviewList.appendChild(reviewItem);
+            });
+        }
+
+        function loadQuestion() {
+            const currentQuestionData = shuffledQuizData[currentQuestionIndex];
+            const subject = currentQuestionData.subject;
+            const { symbol, color } = SUBJECT_ICONS[subject];
+
+            currentQuestionElement.textContent = currentQuestionIndex + 1;
+            questionText.textContent = currentQuestionData.question;
+            subjectIcon.textContent = symbol;
+            questionCard.className = 'question-card rounded-lg p-6 mb-8 bg-gray-50 ' + color;
+
+            feedbackMessage.textContent = '';
+            immediateTipContainer.classList.add('hidden'); // Hide tip initially
+           
+            nextButton.disabled = true;
+            aiResponseArea.classList.add('hidden');
+            aiResponseText.innerHTML = '';
+            aiSources.innerHTML = '';
+            aiTutorButton.disabled = false;
+            ttsButton.disabled = false;
+
+            optionsContainer.innerHTML = '';
+            const optionsCopy = [...currentQuestionData.options];
+            shuffleArray(optionsCopy);
+
+            optionsCopy.forEach(option => {
+                const button = document.createElement('button');
+                button.textContent = option;
+                button.className = 'option-button w-full text-left bg-blue-50 hover:bg-blue-100 text-blue-800 font-medium py-3 px-4 rounded-lg shadow-md';
+                button.onclick = () => checkAnswer(button, option, currentQuestionData);
+                optionsContainer.appendChild(button);
+            });
+        }
+
+        function checkAnswer(selectedButton, selectedAnswer, questionData) {
+            const isCorrect = selectedAnswer === questionData.answer;
+
+            Array.from(optionsContainer.children).forEach(btn => {
+                btn.disabled = true;
+                btn.classList.add('disabled');
+            });
+            aiTutorButton.disabled = true;
+            ttsButton.disabled = true;
+            aiResponseArea.classList.add('hidden');
+
+            if (isCorrect) {
+                score++;
+                scoreElement.textContent = score;
+                selectedButton.classList.add('correct');
+                feedbackMessage.textContent = '✅ Correct! Great work!';
+            } else {
+                selectedButton.classList.add('incorrect');
+                feedbackMessage.textContent = `❌ Incorrect. The correct answer was: ${questionData.answer}.`;
+                Array.from(optionsContainer.children).forEach(btn => {
+                    if (btn.textContent === questionData.answer) {
+                        btn.classList.add('correct');
+                    }
+                });
+            }
+
+            // ALWAYS Generate Tip (Right or Wrong)
+            const tip = generateMemorizationTip(questionData);
+           
+            // Show Immediate Tip in Feedback Area
+            immediateTipText.textContent = tip;
+            immediateTipContainer.classList.remove('hidden');
+
+            const reviewItem = {
+                question: questionData.question,
+                selectedAnswer: selectedAnswer,
+                correctAnswer: questionData.answer,
+                correct: isCorrect,
+                explanation: questionData.explanation,
+                memorizationTip: tip,
+                subject: questionData.subject
+            };
+           
+            saveReviewItem(reviewItem);
+            nextButton.disabled = false;
+        }
+
+        function nextQuestion() {
+            currentQuestionIndex = (currentQuestionIndex + 1) % shuffledQuizData.length;
+            if (currentQuestionIndex === 0) {
+                shuffleArray(shuffledQuizData);
+            }
+            currentQuestionElement.textContent = currentQuestionIndex + 1;
+            setTimeout(loadQuestion, 500);
+        }
+
+        window.onload = startGame;
+    </script>
+</body>
+</html>
